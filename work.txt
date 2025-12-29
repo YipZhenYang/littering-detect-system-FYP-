@@ -1,0 +1,4 @@
+creata a app.py 
+ build a simple system
+  add a opencv-contrib-python to use to track the trash withod keep scaning 
+create a html 

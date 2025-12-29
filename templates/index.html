@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Security Dashboard</title>
+    <style>
+        body { 
+            background-color: #121212; color: #e0e0e0; font-family: 'Segoe UI', monospace; 
+            margin: 0; display: flex; height: 100vh; overflow: hidden;
+        }
+
+        /* --- LEFT SIDEBAR --- */
+        .sidebar { width: 280px; background-color: #1f1f1f; border-right: 1px solid #333; padding: 20px; display: flex; flex-direction: column; }
+        h2 { color: #ff4444; margin: 0 0 20px 0; font-size: 20px; }
+        .cam-list { flex-grow: 1; overflow-y: auto; margin-top: 10px; }
+        .cam-item { background: #2a2a2a; padding: 10px; margin-bottom: 8px; border-radius: 5px; display: flex; justify-content: space-between; position: relative; }
+        .cam-item label { cursor: pointer; flex-grow: 1; margin-left: 10px; font-size: 14px; font-family: sans-serif;}
+        .kebab-btn { background: none; border: none; color: #888; cursor: pointer; }
+        .dropdown-menu { display: none; position: absolute; right: 0; top: 30px; background: #444; border: 1px solid #555; z-index: 100; }
+        .dropdown-menu button { display: block; width: 100%; text-align: left; background: none; border: none; color: #eee; padding: 5px 10px; cursor: pointer; }
+        .dropdown-menu button:hover { background: #555; }
+        
+        /* --- MIDDLE --- */
+        .main-content { flex-grow: 1; padding: 20px; overflow-y: auto; background: #0f0f0f; display: flex; flex-direction: column; align-items: center; }
+        .grid-container { display: flex; flex-wrap: wrap; gap: 15px; justify-content: center; width: 100%; }
+        .cam-box { border: 2px solid #333; border-radius: 6px; background: #000; width: 480px; }
+        .cam-box img { width: 100%; display: block; }
+        
+        /* --- RIGHT SIDEBAR (LOGS) --- */
+        .right-sidebar { width: 350px; background-color: #181818; border-left: 1px solid #333; padding: 15px; display: flex; flex-direction: column; }
+        .log-container { flex-grow: 1; overflow-y: auto; margin-top: 10px; font-size: 13px; }
+        
+        /* --- SINGLE LINE LOG ENTRY STYLE --- */
+        .log-entry {
+            display: flex;
+            align-items: center;
+            border-bottom: 1px solid #333;
+            padding: 8px 0;
+            white-space: nowrap;
+        }
+        .log-time { color: #888; margin-right: 10px; min-width: 60px; }
+        .log-cam { color: #ccc; margin-right: 10px; min-width: 80px; overflow: hidden; text-overflow: ellipsis; font-weight: bold; }
+        .log-obj { color: #fff; margin-left: 5px; }
+        
+        /* Status Colors */
+        .status-litter { color: #ff4444; font-weight: bold; }
+        .status-clean { color: #44ff44; font-weight: bold; }
+
+        /* General UI */
+        input, button { font-family: sans-serif; }
+        .add-cam-form input { width: 90%; padding: 6px; margin-bottom: 5px; background: #333; border: 1px solid #555; color: white; }
+        .btn-add { background: #007bff; width: 100%; padding: 8px; border: none; color: white; cursor: pointer; }
+        .btn-group { display: flex; gap: 5px; margin-bottom: 20px; }
+        .ctrl-btn { padding: 8px; border: none; flex: 1; color: white; cursor: pointer; font-weight: bold; }
+        .btn-start { background: #28a745; } .btn-stop { background: #dc3545; }
+
+    </style>
+</head>
+<body>
+
+    <div class="sidebar">
+        <h2>🚨 SECURITY HUB</h2>
+        <div class="btn-group">
+            <button class="ctrl-btn btn-start" onclick="toggleSystem('start')">▶ START</button>
+            <button class="ctrl-btn btn-stop" onclick="toggleSystem('stop')">⏹ STOP</button>
+        </div>
+        <div class="cam-list">
+            {% for name in cam_list %}
+            <div class="cam-item">
+                <input type="checkbox" id="check-{{ name }}" onchange="toggleCamera('{{ name }}')">
+                <label for="check-{{ name }}">{{ name }}</label>
+                <button class="kebab-btn" onclick="toggleMenu('menu-{{ name }}')">⋮</button>
+                <div id="menu-{{ name }}" class="dropdown-menu">
+                    <button onclick="renameCamera('{{ name }}')">Rename</button>
+                    <button style="color:#f66" onclick="removeCamera('{{ name }}')">Remove</button>
+                </div>
+            </div>
+            {% endfor %}
+        </div>
+        <div class="add-cam-form">
+            <input type="text" id="newCamName" placeholder="Name">
+            <input type="text" id="newCamSource" placeholder="RTSP / ID">
+            <button class="btn-add" onclick="addNewCamera()">Add Camera</button>
+        </div>
+    </div>
+
+    <div class="main-content">
+        <div class="grid-container" id="gridContainer"></div>
+    </div>
+
+    <div class="right-sidebar">
+        <h2 style="font-size: 16px; margin-bottom: 10px;">📋 ACTIVITY LOG</h2>
+        <div id="logContainer" class="log-container">
+            <div style="color:#555; text-align:center; padding:20px;">Waiting for events...</div>
+        </div>
+    </div>
+
+    <script>
+        let lastLogCount = 0;
+        setInterval(() => {
+            fetch('/notifications').then(r=>r.json()).then(logs => {
+                if (logs.length !== lastLogCount) {
+                    updateLogDisplay(logs);
+                    lastLogCount = logs.length;
+                }
+            });
+        }, 1000);
+
+        function updateLogDisplay(logs) {
+            const container = document.getElementById('logContainer');
+            if (logs.length === 0) return;
+            container.innerHTML = "";
+            
+            logs.forEach(log => {
+                const div = document.createElement('div');
+                div.className = 'log-entry';
+                
+                // Determine Class based on status
+                let statusClass = (log.status === "LITTERING") ? "status-litter" : "status-clean";
+                
+                // FORMAT: Name | Time | STATUS | Object
+                div.innerHTML = `
+                    <span class="log-cam" title="${log.camera}">${log.camera}</span>
+                    <span class="log-time">[${log.time}]</span>
+                    <span class="${statusClass}">${log.status}</span>
+                    <span class="log-obj">${log.object}</span>
+                `;
+                container.appendChild(div);
+            });
+        }
+
+        // --- CONTROLS ---
+        function toggleSystem(a) { fetch('/set_status', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:a})}); }
+        function toggleCamera(n) {
+            const g=document.getElementById('gridContainer'), id='view-'+n.replace(/\W/g,'-'), c=document.getElementById('check-'+n);
+            if(c.checked){ 
+                const d=document.createElement('div'); d.className='cam-box'; d.id=id; 
+                d.innerHTML=`<img src="/video_feed/${n}">`; g.appendChild(d); 
+            } else { const d=document.getElementById(id); if(d)g.removeChild(d); }
+        }
+        function toggleMenu(id) { document.querySelectorAll('.dropdown-menu').forEach(e=>e.style.display='none'); const m=document.getElementById(id); m.style.display=(m.style.display==='block')?'none':'block'; }
+        window.onclick=function(e){if(!e.target.matches('.kebab-btn'))document.querySelectorAll('.dropdown-menu').forEach(e=>e.style.display='none');}
+        
+        function addNewCamera() { const n=document.getElementById("newCamName").value, s=document.getElementById("newCamSource").value; if(n&&s)fetch('/add_camera',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:n,source:s})}).then(r=>r.json()).then(d=>{if(d.success)location.reload()}); }
+        function renameCamera(old){ const newN=prompt("New name:",old); if(newN)fetch('/rename_camera',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({old_name:old,new_name:newN})}).then(r=>r.json()).then(d=>{if(d.success)location.reload()}); }
+        function removeCamera(n){ if(confirm("Remove "+n+"?"))fetch('/remove_camera',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:n})}).then(r=>r.json()).then(d=>{if(d.success)location.reload()}); }
+    </script>
+</body>
+</html>
